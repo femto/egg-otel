@@ -11,9 +11,10 @@ permissions:
 env:
   # The oldest Egg this package supports (README): tx.try_send came in
   # femto/egg#133, http.fetch_once as egg-tls calls it again in #134, and
-  # select compiling quickly in #135, all in 0.2.2.
+  # select compiling quickly in #135, all in 0.2.2; std/time's now and
+  # std/rand, which tls 0.3 needs too, in 0.2.3 (#151).
   EGG_REPO: femto/egg
-  EGG_REF: 6188dcfee973ca37609d39ee9c0c9980b8d6be41 # v0.2.2
+  EGG_REF: 91de860f6f6a4b863b856773b8f9e103ca798e4e # v0.2.3
 
 jobs:
   test:

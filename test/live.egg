@@ -9,7 +9,7 @@
 //   ./build/test/live
 //
 // With neither it does nothing, so clutch test passes without a receiver.
-uses alloc, args, fs, io, net, rand, thread, time
+uses alloc, args, fs, io, net, thread
 
 const http = @import("std/http")
 const otel = @import("otel")
@@ -76,7 +76,7 @@ fn named(env: Args, name: str) bool {
     return cfgm.endpoint_ok(v)
 }
 
-fn main(io: Io, env: Args, net: Net, files: Fs, a: Allocator, threads: Threads, clock: Clock, rng: Random) !void {
+fn main(io: Io, env: Args, net: Net, files: Fs, a: Allocator, threads: Threads) !void {
     var cfg = otel.config_from_env(env, "egg-otel-live")
     if (env.env("OTEL_LIVE_ENDPOINT")) |endpoint| {
         // The local collector only: nothing the environment names for
@@ -93,7 +93,7 @@ fn main(io: Io, env: Args, net: Net, files: Fs, a: Allocator, threads: Threads, 
         return
     }
     const server = try net.tcp_listen("127.0.0.1", 0)
-    const tp = otel.provider(threads, net, files, a, clock, rng, cfg) catch |e| {
+    const tp = otel.provider(threads, net, files, a, cfg) catch |e| {
         server.close()
         return e
     }
