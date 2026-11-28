@@ -14,7 +14,7 @@ env:
   # select compiling quickly in #135, all in 0.2.2; std/time's now and
   # std/rand, which tls 0.3 needs too, in 0.2.3 (#151).
   EGG_REPO: femto/egg
-  EGG_REF: b12b52a34262772843bd01bd8ec5f5d726102ed5 # main after femto/egg#151; v0.2.3 once tagged
+  EGG_REF: 91de860f6f6a4b863b856773b8f9e103ca798e4e # v0.2.3
 
 jobs:
   test:
