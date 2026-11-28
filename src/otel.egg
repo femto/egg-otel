@@ -4,7 +4,7 @@
 // thread of their own; W3C traceparent carries a trace from process to
 // process. Configured as every OpenTelemetry SDK is, by OTEL_* variables:
 //
-//     const tp = try otel.provider(threads, net, files, a, clock, rng, otel.config_from_env(env, "my-service"))
+//     const tp = try otel.provider(threads, net, files, a, otel.config_from_env(env, "my-service"))
 //     defer tp.close()                    // after every tracer has closed;
 //                                         // tp.shutdown() also says how it went
 //     const tracer = tp.tracer()          // one per thread: tracer.clone()
@@ -18,12 +18,13 @@
 // finish hands it to the exporter without waiting: when the queue is
 // full, the span is dropped rather than the request held up.
 //
-// Code that starts and finishes spans reads the clock and random bytes
-// and sends on a channel, so its module declares `uses time, rand,
-// thread`; making the provider needs net, fs (the system's roots, for
-// https://) and alloc as well.
-uses alloc, args, fs, net, rand, thread, time
+// Code that starts and finishes spans sends on a channel, so its module
+// declares `uses thread`; making the provider needs net, fs (the
+// system's roots, for https://) and alloc as well.
+uses alloc, args, fs, net, thread
 
+const rand = @import("std/rand")
+const time = @import("std/time")
 const http = @import("std/http")
 const sc = @import("context.egg")
 const sp = @import("span.egg")
@@ -72,14 +73,12 @@ const Provider = owned struct {
     worker: Thread
     tx: Sender(Span)
     stats: Receiver(Stats)
-    clock: Clock
-    rng: Random
     ratio: f64
     disabled: bool
 
     // A tracer for one thread; close it before shutdown.
     fn tracer(self: Provider) Tracer {
-        return Tracer{ .tx = self.tx.clone(), .clock = self.clock, .rng = self.rng, .ratio = self.ratio, .disabled = self.disabled }
+        return Tracer{ .tx = self.tx.clone(), .ratio = self.ratio, .disabled = self.disabled }
     }
 
     // shutdown, for a defer: what happened goes unread.
@@ -106,7 +105,7 @@ const Provider = owned struct {
 // With the SDK disabled nothing is sampled, so nothing is sent: neither
 // the headers nor the roots are looked at, and a bad setting left in the
 // environment does not stop the program.
-fn provider(threads: Threads, net: Net, files: Fs, a: Allocator, clock: Clock, rng: Random, cfg: Config) !Provider {
+fn provider(threads: Threads, net: Net, files: Fs, a: Allocator, cfg: Config) !Provider {
     var headers: Buf(u8) = .empty
     errdefer a.free(headers)
     if (!cfg.disabled) {
@@ -123,20 +122,18 @@ fn provider(threads: Threads, net: Net, files: Fs, a: Allocator, clock: Clock, r
     const rx = threads.channel(Span, cfg.queue)
     const tx = rx.sender()
     const stats = threads.channel(Stats, 1)
-    const worker = threads.spawn(export_loop, rx, stats.sender(), net, a, clock, rng, trusted, url, headers, cfg)
-    return Provider{ .worker = worker, .tx = tx, .stats = stats, .clock = clock, .rng = rng, .ratio = cfg.ratio, .disabled = cfg.disabled }
+    const worker = threads.spawn(export_loop, rx, stats.sender(), net, a, trusted, url, headers, cfg)
+    return Provider{ .worker = worker, .tx = tx, .stats = stats, .ratio = cfg.ratio, .disabled = cfg.disabled }
 }
 
 const Tracer = owned struct {
     tx: Sender(Span)
-    clock: Clock
-    rng: Random
     ratio: f64
     disabled: bool
 
     // Another tracer on the same exporter, for another thread.
     fn clone(self: Tracer) Tracer {
-        return Tracer{ .tx = self.tx.clone(), .clock = self.clock, .rng = self.rng, .ratio = self.ratio, .disabled = self.disabled }
+        return Tracer{ .tx = self.tx.clone(), .ratio = self.ratio, .disabled = self.disabled }
     }
 
     fn close(sink self: Tracer) void {
@@ -156,18 +153,18 @@ const Tracer = owned struct {
             // Disabled overrides even a sampled parent's choice.
             c.sampled = parent.sampled and !self.disabled
         } else {
-            self.rng.fill(&c.trace_id[0..])
+            rand.fill(&c.trace_id[0..])
             if (sc.all_zero(c.trace_id[0..])) {
                 c.trace_id[15] = 1
             }
             c.sampled = !self.disabled and sampled(c.trace_id, self.ratio)
         }
-        self.rng.fill(&c.span_id[0..])
+        rand.fill(&c.span_id[0..])
         if (sc.all_zero(c.span_id[0..])) {
             c.span_id[7] = 1
         }
         c.valid = true
-        return Span{ .ctx = c, .parent = parent, .name = a.concat(name, ""), .kind = kind, .start = self.clock.now(), .end = 0, .attrs = .empty, .events = .empty, .status = .unset, .message = .empty }
+        return Span{ .ctx = c, .parent = parent, .name = a.concat(name, ""), .kind = kind, .start = time.now(), .end = 0, .attrs = .empty, .events = .empty, .status = .unset, .message = .empty }
     }
 
     // Ends the span now and hands it to the exporter, without waiting:
@@ -178,7 +175,7 @@ const Tracer = owned struct {
             return
         }
         var s = span
-        s.end = self.clock.now()
+        s.end = time.now()
         switch (self.tx.try_send(s)) {
             .sent => {}
             .full => |back| {
@@ -193,7 +190,7 @@ const Tracer = owned struct {
     // An event at this moment in span's life.
     fn event(self: Tracer, a: Allocator, inout span: Span, name: []u8) void {
         if (span.recording()) {
-            a.push(&span.events, sp.Event{ .name = a.concat(name, ""), .time = self.clock.now(), .attrs = .empty })
+            a.push(&span.events, sp.Event{ .name = a.concat(name, ""), .time = time.now(), .attrs = .empty })
         }
     }
 
@@ -273,7 +270,7 @@ fn sampled(id: [16]u8, ratio: f64) bool {
 // The exporter thread: spans into batches, a batch to the collector when
 // it is full or interval_ms after the last one went, and what is left
 // when every sender has closed; then how it went, on done.
-fn export_loop(sink rx: Receiver(Span), sink done: Sender(Stats), net: Net, a: Allocator, clock: Clock, rng: Random, sink trusted: x509.CertList, sink url: Buf(u8), sink headers: Buf(u8), cfg: Config) void {
+fn export_loop(sink rx: Receiver(Span), sink done: Sender(Stats), net: Net, a: Allocator, sink trusted: x509.CertList, sink url: Buf(u8), sink headers: Buf(u8), cfg: Config) void {
     defer rx.close()
     defer done.close()
     defer a.free(trusted)
@@ -282,24 +279,24 @@ fn export_loop(sink rx: Receiver(Span), sink done: Sender(Stats), net: Net, a: A
     var batch: Buf(Span) = .empty
     defer a.free(batch)
     var stats = Stats{ .sent = 0, .failed_batches = 0, .failed_spans = 0, .last_status = 0 }
-    const out = Out{ .net = net, .clock = clock, .rng = rng }
-    var last = clock.monotonic()
+    const out = Out{ .net = net }
+    var last = time.monotonic()
     while (true) {
-        const waited = (clock.monotonic() - last) / 1000000
+        const waited = (time.monotonic() - last) / 1000000
         const left = if (waited >= cfg.interval_ms) 0 else cfg.interval_ms - waited
         select {
             rx => |s| {
                 a.push(&batch, s)
                 if (@len(batch) >= cfg.batch) {
                     send_batch(out, a, trusted, url, headers, cfg, &batch, &stats)
-                    last = clock.monotonic()
+                    last = time.monotonic()
                 }
             }
             timeout(left) => {
                 if (@len(batch) > 0) {
                     send_batch(out, a, trusted, url, headers, cfg, &batch, &stats)
                 }
-                last = clock.monotonic()
+                last = time.monotonic()
             }
             closed => {
                 break
@@ -315,8 +312,6 @@ fn export_loop(sink rx: Receiver(Span), sink done: Sender(Stats), net: Net, a: A
 // What a request to the collector needs besides the allocator.
 const Out = struct {
     net: Net
-    clock: Clock
-    rng: Random
 }
 
 // One POST of the batch, which is emptied whether it got there or not:
@@ -328,7 +323,7 @@ fn send_batch(out: Out, a: Allocator, trusted: x509.CertList, url: []u8, headers
     a.free(@take(&batch))
     var opts = http.options()
     opts.timeout_ms = cfg.timeout_ms
-    const r = https.fetch(out.net, a, out.rng, out.clock, trusted, "POST", url, headers, body, opts) catch {
+    const r = https.fetch(out.net, a, trusted, "POST", url, headers, body, opts) catch {
         stats.failed_batches = stats.failed_batches + 1
         stats.failed_spans = stats.failed_spans + n
         stats.last_status = 0

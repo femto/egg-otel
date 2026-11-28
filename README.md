@@ -13,12 +13,12 @@ not compile**, on any path, error paths included. `defer
 tracer.finish(a, span)` is the usual way to say so.
 
 ```egg
-uses alloc, args, fs, net, rand, thread, time
+uses alloc, args, fs, net, thread
 
 const otel = @import("otel")
 
-fn main(env: Args, files: Fs, net: Net, a: Allocator, threads: Threads, clock: Clock, rng: Random) !void {
-    const tp = try otel.provider(threads, net, files, a, clock, rng, otel.config_from_env(env, "my-service"))
+fn main(env: Args, files: Fs, net: Net, a: Allocator, threads: Threads) !void {
+    const tp = try otel.provider(threads, net, files, a, otel.config_from_env(env, "my-service"))
     defer tp.close()                      // sends what is left
     const tracer = tp.tracer()            // one per thread: tracer.clone()
     defer tracer.close()
@@ -31,9 +31,9 @@ fn main(env: Args, files: Fs, net: Net, a: Allocator, threads: Threads, clock: C
 }
 ```
 
-It needs Egg 0.2.2 or later (`tx.try_send`, femto/egg#133; `http.fetch_once`
-as egg-tls calls it, #134; `select` compiling quickly, #135), and
-[egg-tls](https://github.com/femto/egg-tls) for `https://`. In a project's
+It needs Egg 0.2.3 or later (std/time's `now` and std/rand, femto/egg#151;
+otel 0.2 is for Egg 0.2.2), and
+[egg-tls](https://github.com/femto/egg-tls) 0.3 for `https://`. In a project's
 `clutch.toml`:
 
 ```toml
@@ -148,9 +148,8 @@ that carries a trace (a queue message, say).
 
 ## Capabilities
 
-Starting and finishing spans reads the clock and random bytes and sends
-on a channel, so a module that does it declares `uses time, rand,
-thread` (Egg checks this along the call graph). Making the provider needs
+Starting and finishing spans sends on a channel, so a module that does
+it declares `uses thread` (Egg checks this along the call graph). Making the provider needs
 `net`, `fs` (the system's roots for `https://`) and `alloc` too, and
 `config_from_env` needs `args`.
 

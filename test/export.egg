@@ -2,7 +2,7 @@
 // POSTed to a collector, here a thread of this test that keeps what it
 // gets. Batches of 2: three spans make one full batch, and the third goes
 // at shutdown. A trace sampled out sends nothing.
-uses alloc, fs, io, net, rand, thread, time
+uses alloc, fs, io, net, thread
 
 const http = @import("std/http")
 const text = @import("std/text")
@@ -43,7 +43,7 @@ fn count(s: []u8, needle: []u8) i64 {
     return n
 }
 
-fn main(io: Io, net: Net, files: Fs, a: Allocator, threads: Threads, clock: Clock, rng: Random) !void {
+fn main(io: Io, net: Net, files: Fs, a: Allocator, threads: Threads) !void {
     const server = try net.tcp_listen("127.0.0.1", 0)
     const port = server.port()
     const digits = a.int_str(port)
@@ -55,7 +55,7 @@ fn main(io: Io, net: Net, files: Fs, a: Allocator, threads: Threads, clock: Cloc
     cfg.endpoint = endpoint
     cfg.batch = 2
     cfg.interval_ms = 60000
-    const tp = otel.provider(threads, net, files, a, clock, rng, cfg) catch |e| {
+    const tp = otel.provider(threads, net, files, a, cfg) catch |e| {
         server.close()
         return e
     }

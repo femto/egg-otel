@@ -35,7 +35,7 @@ const Span = struct {
     parent: sc.SpanContext
     name: Buf(u8)
     kind: Kind
-    // Nanoseconds since 1970, as clock.now() gives them.
+    // Nanoseconds since 1970, as time.now() gives them.
     start: i64
     end: i64
     attrs: Buf(Attr)
